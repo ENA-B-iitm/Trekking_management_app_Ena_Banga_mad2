@@ -7,7 +7,7 @@ createApp({
       mode: "login",
       message: "",
       error: "",
-      auth: { name: "", email: "admin@tma.local", password: "admin123", contact: "" },
+      auth: { name: "", email: "", password: "", contact: "", role: "user" },
       dashboard: {},
       treks: [],
       bookings: [],
@@ -96,6 +96,8 @@ createApp({
     async logout() {
       await this.api("/api/logout", { method: "POST" });
       this.user = null;
+      this.auth.email = '';
+      this.auth.password = '';
       this.dashboard = {};
       this.treks = [];
       this.bookings = [];
@@ -225,13 +227,15 @@ createApp({
   },
   mounted() {
     this.bootstrap().catch(() => {});
+    this.auth.email = '';
+    this.auth.password = '';
   },
   template: `
     <div>
       <nav class="topbar">
         <div class="container py-3 d-flex align-items-center justify-content-between gap-3">
           <div class="d-flex align-items-center gap-3">
-            <span class="brand-mark">T</span>
+            
             <div>
               <h1 class="h4 mb-0">Trekking Management</h1>
               <div class="small text-muted">Routes, staff, bookings and reports</div>
@@ -256,26 +260,31 @@ createApp({
                 <button class="btn" :class="mode === 'login' ? 'btn-success' : 'btn-outline-success'" @click="mode = 'login'">Login</button>
                 <button class="btn" :class="mode === 'register' ? 'btn-success' : 'btn-outline-success'" @click="mode = 'register'">Register Trekker</button>
               </div>
-              <form @submit.prevent="mode === 'login' ? login() : register()">
+              <form @submit.prevent=\"mode === 'login' ? login() : register()\" autocomplete=\"off\">
                 <div v-if="mode === 'register'" class="mb-3">
                   <label class="form-label">Name</label>
                   <input v-model="auth.name" class="form-control" required>
                 </div>
                 <div class="mb-3">
                   <label class="form-label">Email</label>
-                  <input v-model="auth.email" type="email" class="form-control" required>
-                </div>
+                  <input v-model=\"auth.email\" type=\"email\" class=\"form-control\" required autocomplete=\"off\">
                 <div v-if="mode === 'register'" class="mb-3">
                   <label class="form-label">Contact</label>
                   <input v-model="auth.contact" class="form-control">
                 </div>
+                <div v-if="mode === 'register'" class="mb-3">
+                  <label class="form-label">I am registering as</label>
+                  <select v-model="auth.role" class="form-select">
+                    <option value="user">Trekker (User)</option>
+                    <option value="staff">Staff</option>
+                  </select>
+                </div>
                 <div class="mb-3">
                   <label class="form-label">Password</label>
-                  <input v-model="auth.password" type="password" minlength="6" class="form-control" required>
+                  <input v-model=\"auth.password\" type=\"password\" minlength=\"6\" class=\"form-control\" required autocomplete=\"new-password\">
                 </div>
                 <button class="btn btn-success w-100">{{ mode === 'login' ? 'Login' : 'Create account' }}</button>
               </form>
-              <div class="small text-muted mt-3">Admin: admin@tma.local / admin123. Staff: staff@tma.local / staff123.</div>
             </div>
           </div>
         </section>

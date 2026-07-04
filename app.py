@@ -175,7 +175,7 @@ def init_db():
                 """,
                 (
                     "System Admin",
-                    "admin@tma.local",
+                    "admin@treck.com",
                     generate_password_hash("admin123"),
                     "9999999999",
                     datetime.utcnow().isoformat(),
@@ -274,9 +274,9 @@ def register():
             user_id = conn.execute(
                 """
                 INSERT INTO users (name, email, password_hash, role, contact, created_at)
-                VALUES (?, ?, ?, 'user', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (name, email, generate_password_hash(password), data.get("contact", ""), datetime.utcnow().isoformat()),
+                (name, email, generate_password_hash(password), data.get("role", "user") if data.get("role") in ("user", "staff") else "user", data.get("contact", ""), datetime.utcnow().isoformat()),
             ).lastrowid
         session["user_id"] = user_id
         return jsonify({"message": "Registered", "user": public_user(current_user())})
@@ -731,6 +731,5 @@ def monthly_admin_report():
     return {"treks": treks, "participants": participants}
 
 
-if __name__ == "__main__":
-    init_db()
-    app.run(debug=True)
+if __name__ == '__main__':
+    app.run(debug=True, port=3101)
