@@ -7,7 +7,7 @@ createApp({
       mode: "login",
       message: "",
       error: "",
-      auth: { name: "", email: "", password: "", contact: "", role: "user" },
+      auth: { name: "", email: "", password: "", contact: "", role: "user", gender: "unspecified" },
       dashboard: {},
       treks: [],
       bookings: [],
@@ -18,6 +18,7 @@ createApp({
       staffForm: { name: "", email: "", password: "", contact: "" },
       profileForm: { name: "", contact: "" },
       chart: null,
+      page: "dashboard",
     };
   },
   computed: {
@@ -45,6 +46,7 @@ createApp({
         start_date: start,
         end_date: end,
         notes: "",
+        staff_ids: [],
       };
     },
     async api(path, options = {}) {
@@ -98,6 +100,7 @@ createApp({
       this.user = null;
       this.auth.email = '';
       this.auth.password = '';
+      this.page = "dashboard";
       this.dashboard = {};
       this.treks = [];
       this.bookings = [];
@@ -143,8 +146,9 @@ createApp({
         this.fail(error);
       }
     },
-    editTrek(trek) {
-      this.trekForm = { ...trek, assigned_staff_id: trek.assigned_staff_id || "" };
+    async editTrek(trek) {
+      this.trekForm = { ...trek, staff_ids: trek.staff_ids || [] };
+      this.page = "manage";
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
     async deleteTrek(id) {
@@ -176,9 +180,18 @@ createApp({
         this.fail(error);
       }
     },
-    async book(trek) {
+    async book(trek, confirmMaleStaff = false) {
       try {
-        await this.api("/api/bookings", { method: "POST", body: JSON.stringify({ trek_id: trek.id }) });
+        const res = await this.api("/api/bookings", {
+          method: "POST",
+          body: JSON.stringify({ trek_id: trek.id, confirm_male_staff: confirmMaleStaff })
+        });
+        if (res.warning === "no_female_staff") {
+          if (confirm("No female staff is assigned to this trek. Would you like to book anyway?")) {
+            await this.book(trek, true);
+          }
+          return;
+        }
         await this.refreshAll();
         this.flash("Booking confirmed");
       } catch (error) {
@@ -199,14 +212,6 @@ createApp({
         const data = await this.api("/api/profile", { method: "PUT", body: JSON.stringify(this.profileForm) });
         this.user = data.user;
         this.flash("Profile updated");
-      } catch (error) {
-        this.fail(error);
-      }
-    },
-    async exportHistory() {
-      try {
-        const data = await this.api("/api/exports/bookings", { method: "POST" });
-        this.flash(`Export started: ${data.task_id}`);
       } catch (error) {
         this.fail(error);
       }
@@ -233,9 +238,8 @@ createApp({
   template: `
     <div>
       <nav class="topbar">
-        <div class="container py-3 d-flex align-items-center justify-content-between gap-3">
+        <div class="container-fluid px-4 py-3 d-flex align-items-center justify-content-between gap-3">
           <div class="d-flex align-items-center gap-3">
-            
             <div>
               <h1 class="h4 mb-0">Trekking Management</h1>
               <div class="small text-muted">Routes, staff, bookings and reports</div>
@@ -249,60 +253,173 @@ createApp({
         </div>
       </nav>
 
-      <main class="container py-4">
-        <div v-if="message" class="alert alert-success">{{ message }}</div>
-        <div v-if="error" class="alert alert-danger">{{ error }}</div>
+      <div class="d-flex" style="min-height:calc(100vh - 60px)">
 
-        <section v-if="!user" class="row justify-content-center">
-          <div class="col-lg-5">
-            <div class="panel p-4">
-              <div class="btn-group w-100 mb-4">
-                <button class="btn" :class="mode === 'login' ? 'btn-success' : 'btn-outline-success'" @click="mode = 'login'">Login</button>
-                <button class="btn" :class="mode === 'register' ? 'btn-success' : 'btn-outline-success'" @click="mode = 'register'">Register Trekker</button>
+        <!-- SIDEBAR -->
+        <nav v-if="user" class="sidebar p-3">
+          <ul class="nav flex-column gap-1">
+            <li><a class="nav-link" :class="page==='dashboard'?'active':''" @click.prevent="page='dashboard'" href="#">Dashboard</a></li>
+            <li><a class="nav-link" :class="page==='treks'?'active':''" @click.prevent="page='treks'" href="#">Browse Treks</a></li>
+            <li v-if="canManageTreks"><a class="nav-link" :class="page==='manage'?'active':''" @click.prevent="page='manage'" href="#">Manage Treks</a></li>
+            <li v-if="user.role==='admin'"><a class="nav-link" :class="page==='staff'?'active':''" @click.prevent="page='staff'" href="#">Staff & Users</a></li>
+            <li v-if="user.role==='admin' || user.role==='staff'"><a class="nav-link" :class="page==='bookings'?'active':''" @click.prevent="page='bookings'" href="#">Bookings</a></li>
+            <li v-if="user.role==='user'"><a class="nav-link" :class="page==='mybookings'?'active':''" @click.prevent="page='mybookings'" href="#">My Bookings</a></li>
+            <li v-if="user.role==='user'"><a class="nav-link" :class="page==='profile'?'active':''" @click.prevent="page='profile'" href="#">Profile</a></li>
+          </ul>
+        </nav>
+
+        <!-- MAIN CONTENT -->
+        <div class="flex-grow-1 p-4">
+
+          <div v-if="message" class="alert alert-success">{{ message }}</div>
+          <div v-if="error" class="alert alert-danger">{{ error }}</div>
+
+          <!-- LOGIN / REGISTER -->
+          <section v-if="!user" class="row justify-content-center">
+            <div class="col-lg-5">
+              <div class="panel p-4">
+                <div class="btn-group w-100 mb-4">
+                  <button class="btn" :class="mode === 'login' ? 'btn-success' : 'btn-outline-success'" @click="mode = 'login'">Login</button>
+                  <button class="btn" :class="mode === 'register' ? 'btn-success' : 'btn-outline-success'" @click="mode = 'register'">Register</button>
+                </div>
+                <form @submit.prevent="mode === 'login' ? login() : register()" autocomplete="off">
+                  <div v-if="mode === 'register'" class="mb-3">
+                    <label class="form-label">Name</label>
+                    <input v-model="auth.name" class="form-control" required autocomplete="off">
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">Email</label>
+                    <input v-model="auth.email" type="email" class="form-control" required autocomplete="off">
+                  </div>
+                  <div v-if="mode === 'register'" class="mb-3">
+                    <label class="form-label">Contact</label>
+                    <input v-model="auth.contact" class="form-control" autocomplete="off">
+                  </div>
+                  <div v-if="mode === 'register'" class="mb-3">
+                    <label class="form-label">I am registering as</label>
+                    <select v-model="auth.role" class="form-select">
+                      <option value="user">Trekker (User)</option>
+                      <option value="staff">Staff</option>
+                    </select>
+                  </div>
+                  <div v-if="mode === 'register'" class="mb-3">
+                    <label class="form-label">Gender</label>
+                    <select v-model="auth.gender" class="form-select">
+                      <option value="unspecified">Prefer not to say</option>
+                      <option value="female">Female</option>
+                      <option value="male">Male</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">Password</label>
+                    <input v-model="auth.password" type="password" minlength="6" class="form-control" required autocomplete="new-password">
+                  </div>
+                  <button class="btn btn-success w-100">{{ mode === 'login' ? 'Login' : 'Create account' }}</button>
+                </form>
               </div>
-              <form @submit.prevent=\"mode === 'login' ? login() : register()\" autocomplete=\"off\">
-                <div v-if="mode === 'register'" class="mb-3">
-                  <label class="form-label">Name</label>
-                  <input v-model="auth.name" class="form-control" required>
-                </div>
-                <div class="mb-3">
-                  <label class="form-label">Email</label>
-                  <input v-model=\"auth.email\" type=\"email\" class=\"form-control\" required autocomplete=\"off\">
-                <div v-if="mode === 'register'" class="mb-3">
-                  <label class="form-label">Contact</label>
-                  <input v-model="auth.contact" class="form-control">
-                </div>
-                <div v-if="mode === 'register'" class="mb-3">
-                  <label class="form-label">I am registering as</label>
-                  <select v-model="auth.role" class="form-select">
-                    <option value="user">Trekker (User)</option>
-                    <option value="staff">Staff</option>
-                  </select>
-                </div>
-                <div class="mb-3">
-                  <label class="form-label">Password</label>
-                  <input v-model=\"auth.password\" type=\"password\" minlength=\"6\" class=\"form-control\" required autocomplete=\"new-password\">
-                </div>
-                <button class="btn btn-success w-100">{{ mode === 'login' ? 'Login' : 'Create account' }}</button>
-              </form>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <section v-else>
-          <div v-if="user.role === 'admin'" class="row g-3 mb-4">
-            <div class="col-md-3" v-for="(value, key) in dashboard.stats" :key="key">
-              <div class="panel stat p-3">
-                <div class="text-muted text-capitalize">{{ key }}</div>
-                <div class="display-6">{{ value }}</div>
+          <!-- LOGGED IN -->
+          <section v-else>
+
+            <!-- DASHBOARD PAGE -->
+            <div v-if="page === 'dashboard'">
+              <h2 class="h5 mb-3">Dashboard</h2>
+              <div v-if="user.role === 'admin'" class="row g-3 mb-4">
+                <div class="col-md-3" v-for="(value, key) in dashboard.stats" :key="key">
+                  <div class="panel stat p-3">
+                    <div class="text-muted text-capitalize">{{ key }}</div>
+                    <div class="display-6">{{ value }}</div>
+                  </div>
+                </div>
+              </div>
+              <div v-if="user.role === 'admin'" class="panel p-3 mb-4">
+                <h2 class="h5">Popular Treks</h2>
+                <canvas ref="popularChart" height="100"></canvas>
+              </div>
+              <div v-if="user.role === 'staff'" class="panel p-3">
+                <h2 class="h5">Assigned Treks</h2>
+                <div class="row g-3">
+                  <div class="col-lg-4" v-for="trek in dashboard.assigned" :key="trek.id">
+                    <div class="border rounded p-3 h-100">
+                      <div class="d-flex justify-content-between"><strong>{{ trek.name }}</strong><span class="badge text-bg-light">{{ trek.registered_users }} registered</span></div>
+                      <div class="small text-muted">{{ trek.location }} · {{ trek.start_date }}</div>
+                      <div class="row g-2 mt-2">
+                        <div class="col-6"><input v-model.number="trek.available_slots" type="number" min="0" class="form-control form-control-sm"></div>
+                        <div class="col-6"><select v-model="trek.status" class="form-select form-select-sm"><option>Open</option><option>Closed</option><option>Completed</option></select></div>
+                        <div class="col-12"><button class="btn btn-success btn-sm w-100" @click="trekForm = trek; saveTrek()">Save</button></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-if="user.role === 'user'">
+                <div class="panel p-3 mb-4">
+                  <h2 class="h5">Welcome, {{ user.name }}!</h2>
+                  <p class="text-muted">Here are your current bookings.</p>
+                </div>
+                <div class="panel p-3">
+                  <h2 class="h5 mb-3">My Booked Trips</h2>
+                  <div v-if="bookings.length === 0" class="text-muted">You have no bookings yet. <a href="#" @click.prevent="page='treks'">Browse treks</a> to get started.</div>
+                  <div class="row g-3" v-else>
+                    <div class="col-md-6 col-lg-4" v-for="booking in bookings" :key="booking.id">
+                      <div class="border rounded p-3 h-100">
+                        <div class="d-flex justify-content-between align-items-start">
+                          <strong>{{ booking.trek_name }}</strong>
+                          <span class="badge" :class="booking.status === 'Booked' ? 'text-bg-success' : 'text-bg-secondary'">{{ booking.status }}</span>
+                        </div>
+                        <div class="small text-muted mt-1">{{ booking.location }}</div>
+                        <div class="small mt-2">{{ booking.start_date }} → {{ booking.end_date }}</div>
+                        <button v-if="booking.status === 'Booked'" class="btn btn-outline-warning btn-sm w-100 mt-3" @click="setBookingStatus(booking, 'Cancelled')">Cancel</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div v-if="user.role === 'admin'" class="row g-4 mb-4">
-            <div class="col-lg-8">
+            <!-- BROWSE TREKS PAGE -->
+            <div v-if="page === 'treks'">
+              <h2 class="h5 mb-3">Browse Treks</h2>
+              <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+                <input v-model="filters.q" class="form-control" style="max-width:220px" placeholder="Search treks...">
+                <select v-model="filters.difficulty" class="form-select" style="max-width:160px">
+                  <option value="">Difficulty: All</option>
+                  <option>Easy</option><option>Moderate</option><option>Hard</option>
+                </select>
+                <input v-model="filters.location" class="form-control" style="max-width:180px" placeholder="Location: All">
+                <input v-model="filters.duration" type="number" min="1" class="form-control" style="max-width:130px" placeholder="Max days">
+                <button class="btn btn-success" @click="loadTreks">Apply</button>
+              </div>
+              <div class="row g-4">
+                <div class="col-md-4" v-for="trek in treks" :key="trek.id">
+                  <div class="panel h-100 d-flex flex-column" style="border-radius:12px;overflow:hidden">
+                    <img src="/static/img/mad2_treck.jpg" style="width:100%;height:180px;object-fit:cover;">
+                    <div class="p-3 flex-grow-1 d-flex flex-column">
+                      <h5 class="mb-1">{{ trek.name }}</h5>
+                      <div class="text-muted small mb-2">{{ trek.location }}</div>
+                      <div class="small mb-1">{{ trek.difficulty }}</div>
+                      <div class="small mb-1">{{ trek.duration_days }} Days</div>
+                      <div class="small mb-3">Slots Left: {{ trek.available_slots - (trek.booked_count || 0) }}</div>
+                      <div class="mt-auto d-flex gap-2">
+                        <button v-if="user.role === 'user'" class="btn btn-outline-success w-100" :disabled="trek.available_slots - (trek.booked_count || 0) === 0" @click="book(trek)">
+                          {{ trek.available_slots - (trek.booked_count || 0) === 0 ? 'Full' : 'Book Now' }}
+                        </button>
+                        <button v-if="user.role === 'admin'" class="btn btn-outline-secondary btn-sm" @click="editTrek(trek)">Edit</button>
+                        <button v-if="user.role === 'admin'" class="btn btn-outline-danger btn-sm" @click="deleteTrek(trek.id)">Remove</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- MANAGE TREKS PAGE (admin + staff) -->
+            <div v-if="page === 'manage' && canManageTreks">
+              <h2 class="h5 mb-3">Manage Treks</h2>
               <div class="panel p-3">
-                <h2 class="h5">Manage Treks</h2>
                 <form class="row g-3" @submit.prevent="saveTrek">
                   <div class="col-md-6"><label class="form-label">Trek Name</label><input v-model="trekForm.name" class="form-control" required></div>
                   <div class="col-md-6"><label class="form-label">Location</label><input v-model="trekForm.location" class="form-control" required></div>
@@ -312,96 +429,90 @@ createApp({
                   <div class="col-md-4"><label class="form-label">Status</label><select v-model="trekForm.status" class="form-select"><option>Pending</option><option>Approved</option><option>Open</option><option>Closed</option><option>Completed</option></select></div>
                   <div class="col-md-4"><label class="form-label">Start Date</label><input v-model="trekForm.start_date" type="date" class="form-control" required></div>
                   <div class="col-md-4"><label class="form-label">End Date</label><input v-model="trekForm.end_date" type="date" class="form-control" required></div>
-                  <div class="col-md-6"><label class="form-label">Assigned Staff</label><select v-model="trekForm.assigned_staff_id" class="form-select"><option value="">Unassigned</option><option v-for="staff in staffOptions" :value="staff.id">{{ staff.name }}</option></select></div>
+                  <div class="col-md-6">
+                    <label class="form-label">Assigned Staff (select multiple)</label>
+                    <select v-model="trekForm.staff_ids" class="form-select" multiple style="height:120px">
+                      <option v-for="staff in staffOptions" :value="staff.id">{{ staff.name }}</option>
+                    </select>
+                    <div class="form-text">Hold Ctrl (or Cmd on Mac) to select multiple</div>
+                  </div>
                   <div class="col-md-6"><label class="form-label">Notes</label><input v-model="trekForm.notes" class="form-control"></div>
                   <div class="col-12 d-flex gap-2"><button class="btn btn-success">{{ trekForm.id ? 'Update trek' : 'Create trek' }}</button><button type="button" class="btn btn-outline-secondary" @click="trekForm = emptyTrek()">Clear</button></div>
                 </form>
               </div>
             </div>
-            <div class="col-lg-4">
-              <div class="panel p-3">
-                <h2 class="h5">Popular Treks</h2>
-                <canvas ref="popularChart" height="230"></canvas>
-              </div>
-            </div>
-          </div>
 
-          <div v-if="user.role === 'admin'" class="row g-4 mb-4">
-            <div class="col-lg-5">
-              <div class="panel p-3">
-                <h2 class="h5">Add Staff</h2>
-                <form class="row g-3" @submit.prevent="addStaff">
-                  <div class="col-md-6"><input v-model="staffForm.name" class="form-control" placeholder="Name" required></div>
-                  <div class="col-md-6"><input v-model="staffForm.email" type="email" class="form-control" placeholder="Email" required></div>
-                  <div class="col-md-6"><input v-model="staffForm.password" type="password" minlength="6" class="form-control" placeholder="Password" required></div>
-                  <div class="col-md-6"><input v-model="staffForm.contact" class="form-control" placeholder="Contact"></div>
-                  <div class="col-12"><button class="btn btn-success">Add staff</button></div>
-                </form>
+            <!-- STAFF & USERS PAGE (admin only) -->
+            <div v-if="page === 'staff' && user.role === 'admin'">
+              <h2 class="h5 mb-3">Staff & Users</h2>
+              <div class="row g-4">
+                <div class="col-lg-5">
+                  <div class="panel p-3">
+                    <h2 class="h5">Add Staff</h2>
+                    <form class="row g-3" @submit.prevent="addStaff">
+                      <div class="col-md-6"><input v-model="staffForm.name" class="form-control" placeholder="Name" required></div>
+                      <div class="col-md-6"><input v-model="staffForm.email" type="email" class="form-control" placeholder="Email" required></div>
+                      <div class="col-md-6"><input v-model="staffForm.password" type="password" minlength="6" class="form-control" placeholder="Password" required></div>
+                      <div class="col-md-6"><input v-model="staffForm.contact" class="form-control" placeholder="Contact"></div>
+                      <div class="col-12"><button class="btn btn-success">Add staff</button></div>
+                    </form>
+                  </div>
+                </div>
+                <div class="col-lg-7">
+                  <div class="panel p-3">
+                    <div class="d-flex gap-2 mb-3">
+                      <input v-model="userSearch.q" @input="loadUsers" class="form-control" placeholder="Search users or staff">
+                      <select v-model="userSearch.role" @change="loadUsers" class="form-select w-auto"><option value="">All</option><option>user</option><option>staff</option><option>admin</option></select>
+                    </div>
+                    <div class="table-responsive">
+                      <table class="table table-sm align-middle">
+                        <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
+                        <tbody>
+                          <tr v-for="account in users" :key="account.id">
+                            <td><div>{{ account.name }}</div><div class="small text-muted">{{ account.email }}</div></td>
+                            <td class="text-capitalize">{{ account.role }}</td>
+                            <td><span class="status-dot me-1" :class="'status-' + account.status"></span>{{ account.status }}</td>
+                            <td><select class="form-select form-select-sm" v-model="account.status" @change="setUserStatus(account.id, account.status)" :disabled="account.id === user.id"><option>active</option><option>inactive</option><option>blacklisted</option></select></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="col-lg-7">
+
+            <!-- BOOKINGS PAGE (admin + staff) -->
+            <div v-if="page === 'bookings' && (user.role === 'admin' || user.role === 'staff')">
+              <h2 class="h5 mb-3">Bookings</h2>
               <div class="panel p-3">
-                <div class="d-flex gap-2 mb-3">
-                  <input v-model="userSearch.q" @input="loadUsers" class="form-control" placeholder="Search users or staff">
-                  <select v-model="userSearch.role" @change="loadUsers" class="form-select w-auto"><option value="">All</option><option>user</option><option>staff</option><option>admin</option></select>
-                </div>
                 <div class="table-responsive">
                   <table class="table table-sm align-middle">
-                    <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
+                    <thead><tr><th>User</th><th>Trek</th><th>Location</th><th>Status</th><th>Action</th></tr></thead>
                     <tbody>
-                      <tr v-for="account in users" :key="account.id">
-                        <td><div>{{ account.name }}</div><div class="small text-muted">{{ account.email }}</div></td>
-                        <td class="text-capitalize">{{ account.role }}</td>
-                        <td><span class="status-dot me-1" :class="'status-' + account.status"></span>{{ account.status }}</td>
-                        <td><select class="form-select form-select-sm" v-model="account.status" @change="setUserStatus(account.id, account.status)" :disabled="account.id === user.id"><option>active</option><option>inactive</option><option>blacklisted</option></select></td>
+                      <tr v-for="booking in bookings" :key="booking.id">
+                        <td>{{ booking.user_name }}<div class="small text-muted">{{ booking.user_email }}</div></td>
+                        <td>{{ booking.trek_name }}</td><td>{{ booking.location }}</td><td>{{ booking.status }}</td>
+                        <td><select v-model="booking.status" class="form-select form-select-sm" @change="setBookingStatus(booking, booking.status)"><option>Booked</option><option>Cancelled</option><option>Completed</option></select></td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div v-if="user.role === 'staff'" class="panel p-3 mb-4">
-            <h2 class="h5">Assigned Treks</h2>
-            <div class="row g-3">
-              <div class="col-lg-4" v-for="trek in dashboard.assigned" :key="trek.id">
-                <div class="border rounded p-3 h-100">
-                  <div class="d-flex justify-content-between"><strong>{{ trek.name }}</strong><span class="badge text-bg-light">{{ trek.registered_users }} registered</span></div>
-                  <div class="small text-muted">{{ trek.location }} · {{ trek.start_date }}</div>
-                  <div class="row g-2 mt-2">
-                    <div class="col-6"><input v-model.number="trek.available_slots" type="number" min="0" class="form-control form-control-sm"></div>
-                    <div class="col-6"><select v-model="trek.status" class="form-select form-select-sm"><option>Open</option><option>Closed</option><option>Completed</option></select></div>
-                    <div class="col-12"><button class="btn btn-success btn-sm w-100" @click="trekForm = trek; saveTrek()">Save</button></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="user.role === 'user'" class="row g-4 mb-4">
-            <div class="col-lg-4">
+            <!-- MY BOOKINGS PAGE (user only) -->
+            <div v-if="page === 'mybookings' && user.role === 'user'">
+              <h2 class="h5 mb-3">My Bookings</h2>
               <div class="panel p-3">
-                <h2 class="h5">Profile</h2>
-                <form @submit.prevent="updateProfile">
-                  <label class="form-label">Name</label><input v-model="profileForm.name" class="form-control mb-2" required>
-                  <label class="form-label">Contact</label><input v-model="profileForm.contact" class="form-control mb-3">
-                  <button class="btn btn-success">Save profile</button>
-                </form>
-              </div>
-            </div>
-            <div class="col-lg-8">
-              <div class="panel p-3">
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                  <h2 class="h5 mb-0">Booked Treks</h2>
-                  <button class="btn btn-outline-success btn-sm" @click="exportHistory">Export CSV</button>
-                </div>
                 <div class="table-responsive">
                   <table class="table table-sm">
                     <thead><tr><th>Trek</th><th>Dates</th><th>Status</th><th></th></tr></thead>
                     <tbody>
                       <tr v-for="booking in bookings" :key="booking.id">
-                        <td>{{ booking.trek_name }}</td><td>{{ booking.start_date }} to {{ booking.end_date }}</td><td>{{ booking.status }}</td>
+                        <td>{{ booking.trek_name }}</td>
+                        <td>{{ booking.start_date }} to {{ booking.end_date }}</td>
+                        <td>{{ booking.status }}</td>
                         <td><button v-if="booking.status === 'Booked'" class="btn btn-outline-warning btn-sm" @click="setBookingStatus(booking, 'Cancelled')">Cancel</button></td>
                       </tr>
                     </tbody>
@@ -409,55 +520,22 @@ createApp({
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="panel p-3">
-            <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-              <div><label class="form-label">Search</label><input v-model="filters.q" class="form-control" placeholder="Name or location"></div>
-              <div><label class="form-label">Difficulty</label><select v-model="filters.difficulty" class="form-select"><option value="">Any</option><option>Easy</option><option>Moderate</option><option>Hard</option></select></div>
-              <div><label class="form-label">Location</label><input v-model="filters.location" class="form-control"></div>
-              <div><label class="form-label">Max days</label><input v-model="filters.duration" type="number" min="1" class="form-control"></div>
-              <button class="btn btn-success" @click="loadTreks">Apply</button>
+            <!-- PROFILE PAGE (user only) -->
+            <div v-if="page === 'profile' && user.role === 'user'">
+              <h2 class="h5 mb-3">Profile</h2>
+              <div class="panel p-3" style="max-width:480px">
+                <form @submit.prevent="updateProfile">
+                  <label class="form-label">Name</label><input v-model="profileForm.name" class="form-control mb-2" required>
+                  <label class="form-label">Contact</label><input v-model="profileForm.contact" class="form-control mb-3">
+                  <button class="btn btn-success">Save profile</button>
+                </form>
+              </div>
             </div>
-            <div class="table-responsive">
-              <table class="table align-middle">
-                <thead><tr><th>Trek</th><th>Difficulty</th><th>Slots</th><th>Dates</th><th>Staff</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  <tr v-for="trek in treks" :key="trek.id">
-                    <td><strong>{{ trek.name }}</strong><div class="small text-muted">{{ trek.location }}</div></td>
-                    <td>{{ trek.difficulty }}</td>
-                    <td>{{ trek.booked_count || 0 }} / {{ trek.available_slots }}</td>
-                    <td>{{ trek.start_date }} to {{ trek.end_date }}</td>
-                    <td>{{ trek.staff_name || 'Unassigned' }}</td>
-                    <td><span class="status-dot me-1" :class="'status-' + trek.status"></span>{{ trek.status }}</td>
-                    <td class="text-end">
-                      <button v-if="user.role === 'user'" class="btn btn-success btn-sm" @click="book(trek)">Book</button>
-                      <button v-if="user.role === 'admin'" class="btn btn-outline-secondary btn-sm me-1" @click="editTrek(trek)">Edit</button>
-                      <button v-if="user.role === 'admin'" class="btn btn-outline-danger btn-sm" @click="deleteTrek(trek.id)">Remove</button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
 
-          <div v-if="user.role !== 'user'" class="panel p-3 mt-4">
-            <h2 class="h5">Bookings</h2>
-            <div class="table-responsive">
-              <table class="table table-sm align-middle">
-                <thead><tr><th>User</th><th>Trek</th><th>Location</th><th>Status</th><th>Action</th></tr></thead>
-                <tbody>
-                  <tr v-for="booking in bookings" :key="booking.id">
-                    <td>{{ booking.user_name }}<div class="small text-muted">{{ booking.user_email }}</div></td>
-                    <td>{{ booking.trek_name }}</td><td>{{ booking.location }}</td><td>{{ booking.status }}</td>
-                    <td><select v-model="booking.status" class="form-select form-select-sm" @change="setBookingStatus(booking, booking.status)"><option>Booked</option><option>Cancelled</option><option>Completed</option></select></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-      </main>
+          </section>
+        </div>
+      </div>
     </div>
   `,
 }).mount("#app");

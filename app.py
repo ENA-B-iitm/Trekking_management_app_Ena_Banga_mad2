@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 
 from celery import Celery
-from flask import Flask, jsonify, render_template, request, session
+from flask import Flask, request, jsonify, session, g, send_file, render_template
 from werkzeug.security import check_password_hash, generate_password_hash
 
 try:
@@ -124,6 +124,7 @@ def init_db():
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL CHECK(role IN ('admin', 'staff', 'user')),
                 contact TEXT DEFAULT '',
+                gender TEXT NOT NULL DEFAULT 'unspecified' CHECK(gender IN ('female', 'male', 'other', 'unspecified')),
                 status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'inactive', 'blacklisted')),
                 created_at TEXT NOT NULL
             );
@@ -142,6 +143,14 @@ def init_db():
                 notes TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (assigned_staff_id) REFERENCES users(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS trek_staff (
+                trek_id INTEGER NOT NULL,
+                staff_id INTEGER NOT NULL,
+                PRIMARY KEY (trek_id, staff_id),
+                FOREIGN KEY (trek_id) REFERENCES treks(id) ON DELETE CASCADE,
+                FOREIGN KEY (staff_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS bookings (
@@ -170,8 +179,8 @@ def init_db():
         if not admin:
             conn.execute(
                 """
-                INSERT INTO users (name, email, password_hash, role, contact, created_at)
-                VALUES (?, ?, ?, 'admin', ?, ?)
+                INSERT INTO users (name, email, password_hash, role, contact, gender, created_at)
+                VALUES (?, ?, ?, 'admin', ?, 'unspecified', ?)
                 """,
                 (
                     "System Admin",
@@ -184,8 +193,8 @@ def init_db():
         if conn.execute("SELECT COUNT(*) AS count FROM treks").fetchone()["count"] == 0:
             staff_id = conn.execute(
                 """
-                INSERT INTO users (name, email, password_hash, role, contact, created_at)
-                VALUES (?, ?, ?, 'staff', ?, ?)
+                INSERT INTO users (name, email, password_hash, role, contact, gender, created_at)
+                VALUES (?, ?, ?, 'staff', ?, 'female', ?)
                 """,
                 (
                     "Anita Guide",
@@ -273,10 +282,18 @@ def register():
         with db() as conn:
             user_id = conn.execute(
                 """
-                INSERT INTO users (name, email, password_hash, role, contact, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO users (name, email, password_hash, role, contact, gender, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (name, email, generate_password_hash(password), data.get("role", "user") if data.get("role") in ("user", "staff") else "user", data.get("contact", ""), datetime.utcnow().isoformat()),
+                (
+                    name,
+                    email,
+                    generate_password_hash(password),
+                    data.get("role", "user") if data.get("role") in ("user", "staff") else "user",
+                    data.get("contact", ""),
+                    data.get("gender", "unspecified"),
+                    datetime.utcnow().isoformat(),
+                ),
             ).lastrowid
         session["user_id"] = user_id
         return jsonify({"message": "Registered", "user": public_user(current_user())})
@@ -343,10 +360,10 @@ def fetch_treks(user=None):
     if user and user["role"] == "user":
         where.append("t.status = 'Open'")
     sql = """
-        SELECT t.*, u.name AS staff_name,
-        (SELECT COUNT(*) FROM bookings b WHERE b.trek_id = t.id AND b.status = 'Booked') AS booked_count
+        SELECT t.*,
+        (SELECT COUNT(*) FROM bookings b WHERE b.trek_id = t.id AND b.status = 'Booked') AS booked_count,
+        (SELECT GROUP_CONCAT(u2.name, ', ') FROM trek_staff ts JOIN users u2 ON u2.id = ts.staff_id WHERE ts.trek_id = t.id) AS staff_names
         FROM treks t
-        LEFT JOIN users u ON u.id = t.assigned_staff_id
     """
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -397,6 +414,12 @@ def create_trek(user):
                 datetime.utcnow().isoformat(),
             ),
         ).lastrowid
+    staff_ids = data.get("staff_ids", [])
+    if staff_ids:
+        with db() as conn:
+            conn.execute("DELETE FROM trek_staff WHERE trek_id = ?", (trek_id,))
+            for sid in staff_ids:
+                conn.execute("INSERT OR IGNORE INTO trek_staff (trek_id, staff_id) VALUES (?, ?)", (trek_id, sid))
     invalidate_trek_cache()
     return jsonify({"message": "Trek created", "id": trek_id})
 
@@ -432,6 +455,12 @@ def update_trek(user, trek_id):
             """,
             (*fields.values(), trek_id),
         )
+    staff_ids = data.get("staff_ids", [])
+    if "staff_ids" in data:
+        with db() as conn:
+            conn.execute("DELETE FROM trek_staff WHERE trek_id = ?", (trek_id,))
+            for sid in staff_ids:
+                conn.execute("INSERT OR IGNORE INTO trek_staff (trek_id, staff_id) VALUES (?, ?)", (trek_id, sid))
     invalidate_trek_cache()
     return jsonify({"message": "Trek updated"})
 
@@ -458,14 +487,15 @@ def create_staff(user):
         with db() as conn:
             staff_id = conn.execute(
                 """
-                INSERT INTO users (name, email, password_hash, role, contact, created_at)
-                VALUES (?, ?, ?, 'staff', ?, ?)
+                INSERT INTO users (name, email, password_hash, role, contact, gender, created_at)
+                VALUES (?, ?, ?, 'staff', ?, ?, ?)
                 """,
                 (
                     data["name"].strip(),
                     data["email"].strip().lower(),
                     generate_password_hash(data["password"]),
                     data.get("contact", ""),
+                    data.get("gender", "unspecified"),
                     datetime.utcnow().isoformat(),
                 ),
             ).lastrowid
@@ -488,7 +518,7 @@ def list_users(user):
     if role:
         where.append("role = ?")
         params.append(role)
-    sql = "SELECT id, name, email, role, contact, status, created_at FROM users"
+    sql = "SELECT id, name, email, role, contact, gender, status, created_at FROM users"
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY role, name"
@@ -528,6 +558,17 @@ def book_trek(user):
             return jsonify({"error": "Only open treks can be booked"}), 400
         if active_bookings >= trek["available_slots"]:
             return jsonify({"error": "No slots available"}), 400
+        if user["gender"] == "female" and not data.get("confirm_male_staff"):
+            female_staff = conn.execute(
+                """
+                SELECT u.id FROM trek_staff ts
+                JOIN users u ON u.id = ts.staff_id
+                WHERE ts.trek_id = ? AND u.gender = 'female'
+                """,
+                (trek_id,),
+            ).fetchone()
+            if not female_staff:
+                return jsonify({"warning": "no_female_staff"}), 200
         try:
             booking_id = conn.execute(
                 """
@@ -650,14 +691,6 @@ def export_bookings(user):
         return jsonify({"message": "Export ready", "path": path, "fallback": True})
 
 
-@app.get("/api/exports/bookings/sync")
-@require_login
-@require_role("user")
-def export_bookings_sync(user):
-    path = build_booking_csv(user["id"])
-    return jsonify({"message": "Export ready", "path": path})
-
-
 def build_booking_csv(user_id):
     file_name = f"booking_history_user_{user_id}_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}.csv"
     path = os.path.join(EXPORT_DIR, file_name)
@@ -732,4 +765,5 @@ def monthly_admin_report():
 
 
 if __name__ == '__main__':
+    init_db()
     app.run(debug=True, port=3101)
