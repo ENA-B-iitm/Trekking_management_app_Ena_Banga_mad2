@@ -12,10 +12,11 @@ createApp({
       treks: [],
       bookings: [],
       users: [],
+      notifications: [],
       filters: { q: "", difficulty: "", location: "", duration: "" },
       userSearch: { q: "", role: "" },
       trekForm: this.emptyTrek(),
-      staffForm: { name: "", email: "", password: "", contact: "" },
+      staffForm: { name: "", email: "", password: "", contact: "", gender: "unspecified" },
       profileForm: { name: "", contact: "" },
       chart: null,
       page: "dashboard",
@@ -27,6 +28,9 @@ createApp({
     },
     canManageTreks() {
       return this.user && ["admin", "staff"].includes(this.user.role);
+    },
+    unreadCount() {
+      return this.notifications.filter(n => !n.read_at).length;
     },
   },
   methods: {
@@ -105,9 +109,10 @@ createApp({
       this.treks = [];
       this.bookings = [];
       this.users = [];
+      this.notifications = [];
     },
     async refreshAll() {
-      await Promise.all([this.loadDashboard(), this.loadTreks(), this.loadBookings()]);
+      await Promise.all([this.loadDashboard(), this.loadTreks(), this.loadBookings(), this.loadNotifications()]);
       if (this.user.role === "admin") await this.loadUsers();
       this.profileForm = { name: this.user.name, contact: this.user.contact || "" };
       await nextTick();
@@ -129,6 +134,16 @@ createApp({
       const query = new URLSearchParams(Object.entries(this.userSearch).filter(([, v]) => v)).toString();
       const data = await this.api(`/api/users${query ? `?${query}` : ""}`);
       this.users = data.users;
+    },
+    async loadNotifications() {
+      try {
+        const data = await this.api("/api/notifications");
+        this.notifications = data.notifications;
+      } catch (e) {}
+    },
+    async markNotificationsRead() {
+      await this.api("/api/notifications/read", { method: "POST" });
+      this.notifications = this.notifications.map(n => ({ ...n, read_at: "read" }));
     },
     async saveTrek() {
       try {
@@ -164,7 +179,7 @@ createApp({
     async addStaff() {
       try {
         await this.api("/api/staff", { method: "POST", body: JSON.stringify(this.staffForm) });
-        this.staffForm = { name: "", email: "", password: "", contact: "" };
+        this.staffForm = { name: "", email: "", password: "", contact: "", gender: "unspecified" };
         await this.loadUsers();
         this.flash("Staff added");
       } catch (error) {
@@ -216,6 +231,27 @@ createApp({
         this.fail(error);
       }
     },
+    async exportHistory() {
+      try {
+        const response = await fetch("/api/exports/bookings/download", {
+          method: "GET",
+          credentials: "include"
+        });
+        if (!response.ok) throw new Error("Export failed");
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "booking_history.csv";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+        this.flash("CSV downloaded successfully");
+      } catch (error) {
+        this.fail(error);
+      }
+    },
     drawChart() {
       if (!this.$refs.popularChart || this.user?.role !== "admin") return;
       if (this.chart) this.chart.destroy();
@@ -248,6 +284,14 @@ createApp({
           <div v-if="user" class="d-flex align-items-center gap-2">
             <span class="badge text-bg-success text-capitalize">{{ user.role }}</span>
             <span class="small d-none d-md-inline">{{ user.name }}</span>
+            <div class="position-relative">
+              <button class="btn btn-outline-secondary btn-sm" @click="page='notifications'; markNotificationsRead()">
+                🔔
+                <span v-if="unreadCount > 0" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">
+                  {{ unreadCount }}
+                </span>
+              </button>
+            </div>
             <button class="btn btn-outline-secondary btn-sm" @click="logout">Logout</button>
           </div>
         </div>
@@ -265,6 +309,10 @@ createApp({
             <li v-if="user.role==='admin' || user.role==='staff'"><a class="nav-link" :class="page==='bookings'?'active':''" @click.prevent="page='bookings'" href="#">Bookings</a></li>
             <li v-if="user.role==='user'"><a class="nav-link" :class="page==='mybookings'?'active':''" @click.prevent="page='mybookings'" href="#">My Bookings</a></li>
             <li v-if="user.role==='user'"><a class="nav-link" :class="page==='profile'?'active':''" @click.prevent="page='profile'" href="#">Profile</a></li>
+            <li><a class="nav-link" :class="page==='notifications'?'active':''" @click.prevent="page='notifications'; markNotificationsRead()" href="#">
+              🔔 Notifications
+              <span v-if="unreadCount > 0" class="badge bg-danger ms-1">{{ unreadCount }}</span>
+            </a></li>
           </ul>
         </nav>
 
@@ -327,6 +375,8 @@ createApp({
             <!-- DASHBOARD PAGE -->
             <div v-if="page === 'dashboard'">
               <h2 class="h5 mb-3">Dashboard</h2>
+
+              <!-- Admin stats -->
               <div v-if="user.role === 'admin'" class="row g-3 mb-4">
                 <div class="col-md-3" v-for="(value, key) in dashboard.stats" :key="key">
                   <div class="panel stat p-3">
@@ -335,10 +385,40 @@ createApp({
                   </div>
                 </div>
               </div>
+
+              <!-- Monthly report for admin -->
+              <div v-if="user.role === 'admin' && dashboard.monthly" class="panel p-3 mb-4">
+                <h2 class="h5 mb-3">📊 Monthly Activity Report — {{ dashboard.monthly.month }}</h2>
+                <div class="row g-3 mb-3">
+                  <div class="col-md-4">
+                    <div class="panel stat p-3">
+                      <div class="text-muted">Treks Conducted</div>
+                      <div class="display-6">{{ dashboard.monthly.treks_conducted }}</div>
+                    </div>
+                  </div>
+                  <div class="col-md-4">
+                    <div class="panel stat p-3">
+                      <div class="text-muted">Participants</div>
+                      <div class="display-6">{{ dashboard.monthly.participants }}</div>
+                    </div>
+                  </div>
+                </div>
+                <h6 class="mb-2">Top Treks This Month</h6>
+                <ol class="mb-0">
+                  <li v-for="t in dashboard.monthly.popular" :key="t.name" class="mb-1">
+                    {{ t.name }} — {{ t.bookings }} booking{{ t.bookings !== 1 ? 's' : '' }}
+                  </li>
+                  <li v-if="!dashboard.monthly.popular || dashboard.monthly.popular.length === 0" class="text-muted">No data yet</li>
+                </ol>
+              </div>
+
+              <!-- Popular treks chart for admin -->
               <div v-if="user.role === 'admin'" class="panel p-3 mb-4">
                 <h2 class="h5">Popular Treks</h2>
                 <canvas ref="popularChart" height="100"></canvas>
               </div>
+
+              <!-- Staff assigned treks -->
               <div v-if="user.role === 'staff'" class="panel p-3">
                 <h2 class="h5">Assigned Treks</h2>
                 <div class="row g-3">
@@ -355,6 +435,8 @@ createApp({
                   </div>
                 </div>
               </div>
+
+              <!-- User booked trips -->
               <div v-if="user.role === 'user'">
                 <div class="panel p-3 mb-4">
                   <h2 class="h5">Welcome, {{ user.name }}!</h2>
@@ -454,6 +536,15 @@ createApp({
                       <div class="col-md-6"><input v-model="staffForm.email" type="email" class="form-control" placeholder="Email" required></div>
                       <div class="col-md-6"><input v-model="staffForm.password" type="password" minlength="6" class="form-control" placeholder="Password" required></div>
                       <div class="col-md-6"><input v-model="staffForm.contact" class="form-control" placeholder="Contact"></div>
+                      <div class="col-12">
+                        <label class="form-label">Gender</label>
+                        <select v-model="staffForm.gender" class="form-select">
+                          <option value="unspecified">Prefer not to say</option>
+                          <option value="female">Female</option>
+                          <option value="male">Male</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </div>
                       <div class="col-12"><button class="btn btn-success">Add staff</button></div>
                     </form>
                   </div>
@@ -466,11 +557,12 @@ createApp({
                     </div>
                     <div class="table-responsive">
                       <table class="table table-sm align-middle">
-                        <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
+                        <thead><tr><th>Name</th><th>Role</th><th>Gender</th><th>Status</th><th></th></tr></thead>
                         <tbody>
                           <tr v-for="account in users" :key="account.id">
                             <td><div>{{ account.name }}</div><div class="small text-muted">{{ account.email }}</div></td>
                             <td class="text-capitalize">{{ account.role }}</td>
+                            <td class="text-capitalize">{{ account.gender }}</td>
                             <td><span class="status-dot me-1" :class="'status-' + account.status"></span>{{ account.status }}</td>
                             <td><select class="form-select form-select-sm" v-model="account.status" @change="setUserStatus(account.id, account.status)" :disabled="account.id === user.id"><option>active</option><option>inactive</option><option>blacklisted</option></select></td>
                           </tr>
@@ -503,7 +595,10 @@ createApp({
 
             <!-- MY BOOKINGS PAGE (user only) -->
             <div v-if="page === 'mybookings' && user.role === 'user'">
-              <h2 class="h5 mb-3">My Bookings</h2>
+              <div class="d-flex justify-content-between align-items-center mb-3">
+                <h2 class="h5 mb-0">My Bookings</h2>
+                <button class="btn btn-outline-success btn-sm" @click="exportHistory">Export CSV</button>
+              </div>
               <div class="panel p-3">
                 <div class="table-responsive">
                   <table class="table table-sm">
@@ -530,6 +625,18 @@ createApp({
                   <label class="form-label">Contact</label><input v-model="profileForm.contact" class="form-control mb-3">
                   <button class="btn btn-success">Save profile</button>
                 </form>
+              </div>
+            </div>
+
+            <!-- NOTIFICATIONS PAGE -->
+            <div v-if="page === 'notifications'">
+              <h2 class="h5 mb-3">🔔 Notifications & Reminders</h2>
+              <div class="panel p-3">
+                <div v-if="notifications.length === 0" class="text-muted">No notifications yet.</div>
+                <div v-for="n in notifications" :key="n.id" class="border-bottom py-3" :class="n.read_at ? 'text-muted' : ''">
+                  <div :class="n.read_at ? '' : 'fw-semibold'">{{ n.message }}</div>
+                  <div class="small text-muted mt-1">{{ n.created_at }}</div>
+                </div>
               </div>
             </div>
 

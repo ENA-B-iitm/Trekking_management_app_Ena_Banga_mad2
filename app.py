@@ -652,7 +652,20 @@ def dashboard(user):
                 GROUP BY t.id ORDER BY bookings DESC LIMIT 5
                 """
             ).fetchall())
-            return jsonify({"stats": stats, "popular": popular})
+            month = datetime.utcnow().strftime("%B %Y")
+            monthly = {
+                "month": month,
+                "treks_conducted": conn.execute("SELECT COUNT(*) AS c FROM treks WHERE status = 'Completed'").fetchone()["c"],
+                "participants": conn.execute("SELECT COUNT(*) AS c FROM bookings WHERE status = 'Completed'").fetchone()["c"],
+                "popular": rows_to_dicts(conn.execute(
+                    """
+                    SELECT t.name, COUNT(b.id) AS bookings FROM treks t
+                    LEFT JOIN bookings b ON b.trek_id = t.id
+                    GROUP BY t.id ORDER BY bookings DESC LIMIT 3
+                    """
+                ).fetchall()),
+            }
+            return jsonify({"stats": stats, "popular": popular, "monthly": monthly})
         if user["role"] == "staff":
             assigned = rows_to_dicts(conn.execute(
                 """
@@ -674,6 +687,39 @@ def dashboard(user):
             (user["id"],),
         ).fetchall())
         return jsonify({"available": available, "booked": booked})
+
+
+@app.get("/api/notifications")
+@require_login
+def get_notifications(user):
+    with db() as conn:
+        rows = rows_to_dicts(conn.execute(
+            """
+            SELECT * FROM notifications WHERE user_id = ?
+            ORDER BY created_at DESC LIMIT 10
+            """,
+            (user["id"],),
+        ).fetchall())
+    return jsonify({"notifications": rows})
+
+
+@app.post("/api/notifications/read")
+@require_login
+def mark_notifications_read(user):
+    with db() as conn:
+        conn.execute(
+            "UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL",
+            (datetime.utcnow().isoformat(), user["id"]),
+        )
+    return jsonify({"message": "Marked as read"})
+
+
+@app.get("/api/exports/bookings/download")
+@require_login
+@require_role("user")
+def export_bookings_download(user):
+    path = build_booking_csv(user["id"])
+    return send_file(path, as_attachment=True, download_name=os.path.basename(path), mimetype="text/csv")
 
 
 @app.post("/api/exports/bookings")
@@ -727,8 +773,10 @@ def daily_reminders():
     with db() as conn:
         rows = conn.execute(
             """
-            SELECT b.user_id, t.name, t.start_date FROM bookings b
+            SELECT b.user_id, u.name AS user_name, t.name AS trek_name, t.start_date, t.location
+            FROM bookings b
             JOIN treks t ON t.id = b.trek_id
+            JOIN users u ON u.id = b.user_id
             WHERE b.status = 'Booked' AND t.start_date <= ?
             """,
             (upcoming.isoformat(),),
@@ -736,7 +784,11 @@ def daily_reminders():
         for row in rows:
             conn.execute(
                 "INSERT INTO notifications (user_id, message, created_at) VALUES (?, ?, ?)",
-                (row["user_id"], f"Reminder: {row['name']} starts on {row['start_date']}.", datetime.utcnow().isoformat()),
+                (
+                    row["user_id"],
+                    f"Reminder: Your trek '{row['trek_name']}' at {row['location']} starts on {row['start_date']}. Please be prepared!",
+                    datetime.utcnow().isoformat(),
+                ),
             )
     return {"reminders": len(rows)}
 
@@ -754,12 +806,17 @@ def monthly_admin_report():
             GROUP BY t.id ORDER BY bookings DESC LIMIT 3
             """
         ).fetchall())
-        html = f"<h1>Monthly Trekking Report</h1><p>Treks conducted: {treks}</p><p>Participants: {participants}</p>"
-        html += "<h2>Popular treks</h2><ul>" + "".join(f"<li>{p['name']}: {p['bookings']}</li>" for p in popular) + "</ul>"
+        month = datetime.utcnow().strftime("%B %Y")
+        message = (
+            f"Monthly Report - {month} | "
+            f"Treks conducted: {treks} | "
+            f"Participants: {participants} | "
+            f"Top treks: {', '.join(p['name'] + ' (' + str(p['bookings']) + ')' for p in popular)}"
+        )
         if admin:
             conn.execute(
                 "INSERT INTO notifications (user_id, message, created_at) VALUES (?, ?, ?)",
-                (admin["id"], html, datetime.utcnow().isoformat()),
+                (admin["id"], message, datetime.utcnow().isoformat()),
             )
     return {"treks": treks, "participants": participants}
 
