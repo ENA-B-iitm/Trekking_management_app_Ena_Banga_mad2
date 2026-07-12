@@ -419,17 +419,37 @@ createApp({
               </div>
 
               <!-- Staff assigned treks -->
-              <div v-if="user.role === 'staff'" class="panel p-3">
-                <h2 class="h5">Assigned Treks</h2>
-                <div class="row g-3">
-                  <div class="col-lg-4" v-for="trek in dashboard.assigned" :key="trek.id">
-                    <div class="border rounded p-3 h-100">
-                      <div class="d-flex justify-content-between"><strong>{{ trek.name }}</strong><span class="badge text-bg-light">{{ trek.registered_users }} registered</span></div>
-                      <div class="small text-muted">{{ trek.location }} · {{ trek.start_date }}</div>
-                      <div class="row g-2 mt-2">
-                        <div class="col-6"><input v-model.number="trek.available_slots" type="number" min="0" class="form-control form-control-sm"></div>
-                        <div class="col-6"><select v-model="trek.status" class="form-select form-select-sm"><option>Open</option><option>Closed</option><option>Completed</option></select></div>
-                        <div class="col-12"><button class="btn btn-success btn-sm w-100" @click="trekForm = trek; saveTrek()">Save</button></div>
+            <div v-if="user.role === 'staff'" class="panel p-3">
+                <h2 class="h5 mb-3">My Assigned Treks</h2>
+                <div v-if="!dashboard.assigned || dashboard.assigned.length === 0" class="text-muted">No treks assigned to you yet.</div>
+                <div class="row g-4">
+                  <div class="col-md-4" v-for="trek in dashboard.assigned" :key="trek.id">
+                    <div class="panel h-100 d-flex flex-column" style="border-radius:12px;overflow:hidden">
+                      <img src="/static/img/mad2_treck.jpg" style="width:100%;height:160px;object-fit:cover;">
+                      <div class="p-3 flex-grow-1 d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-start mb-1">
+                          <h5 class="mb-0">{{ trek.name }}</h5>
+                          <span class="badge text-bg-light">{{ trek.registered_users }} booked</span>
+                        </div>
+                        <div class="small text-muted mb-2">{{ trek.location }} · {{ trek.start_date }} to {{ trek.end_date }}</div>
+                        <div class="small mb-3">Difficulty: {{ trek.difficulty }}</div>
+                        <div class="mt-auto row g-2">
+                          <div class="col-6">
+                            <label class="form-label small mb-1">Available Slots</label>
+                            <input v-model.number="trek.available_slots" type="number" min="0" class="form-control form-control-sm">
+                          </div>
+                          <div class="col-6">
+                            <label class="form-label small mb-1">Status</label>
+                            <select v-model="trek.status" class="form-select form-select-sm">
+                              <option>Open</option>
+                              <option>Closed</option>
+                              <option>Completed</option>
+                            </select>
+                          </div>
+                          <div class="col-12">
+                            <button class="btn btn-success btn-sm w-100" @click="trekForm = {...trek}; saveTrek()">Save Changes</button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>

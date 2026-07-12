@@ -432,8 +432,15 @@ def update_trek(user, trek_id):
         trek = conn.execute("SELECT * FROM treks WHERE id = ?", (trek_id,)).fetchone()
         if not trek:
             return jsonify({"error": "Trek not found"}), 404
-        if user["role"] == "staff" and trek["assigned_staff_id"] != user["id"]:
-            return jsonify({"error": "Only assigned staff can manage this trek"}), 403
+        if user["role"] == "staff":
+            is_assigned = trek["assigned_staff_id"] == user["id"]
+            if not is_assigned:
+                is_assigned = conn.execute(
+                    "SELECT 1 FROM trek_staff WHERE trek_id = ? AND staff_id = ?",
+                    (trek_id, user["id"]),
+                ).fetchone()
+            if not is_assigned:
+                return jsonify({"error": "Only assigned staff can manage this trek"}), 403
         if user["role"] not in ("admin", "staff"):
             return jsonify({"error": "Permission denied"}), 403
         fields = {
@@ -669,12 +676,13 @@ def dashboard(user):
         if user["role"] == "staff":
             assigned = rows_to_dicts(conn.execute(
                 """
-                SELECT t.*, COUNT(b.id) AS registered_users FROM treks t
+                SELECT DISTINCT t.*, COUNT(b.id) AS registered_users FROM treks t
                 LEFT JOIN bookings b ON b.trek_id = t.id AND b.status = 'Booked'
-                WHERE t.assigned_staff_id = ?
+                LEFT JOIN trek_staff ts ON ts.trek_id = t.id
+                WHERE t.assigned_staff_id = ? OR ts.staff_id = ?
                 GROUP BY t.id ORDER BY t.start_date
                 """,
-                (user["id"],),
+                (user["id"], user["id"]),
             ).fetchall())
             return jsonify({"assigned": assigned})
         available = rows_to_dicts(conn.execute("SELECT * FROM treks WHERE status = 'Open' ORDER BY start_date").fetchall())
