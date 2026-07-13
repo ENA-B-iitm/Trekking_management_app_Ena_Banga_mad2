@@ -504,7 +504,11 @@ createApp({
                       <div class="text-muted small mb-2">{{ trek.location }}</div>
                       <div class="small mb-1">{{ trek.difficulty }}</div>
                       <div class="small mb-1">{{ trek.duration_days }} Days</div>
-                      <div class="small mb-3">Slots Left: {{ trek.available_slots - (trek.booked_count || 0) }}</div>
+                      <div class="small mb-1">Slots Left: {{ trek.available_slots - (trek.booked_count || 0) }}</div>
+                      <div v-if="user.role === 'admin'" class="small mb-3">
+                        <strong>Staff:</strong> {{ trek.staff_names || 'Unassigned' }}
+                      </div>
+                      <div v-else class="small mb-3"></div>
                       <div class="mt-auto d-flex gap-2">
                         <button v-if="user.role === 'user'" class="btn btn-outline-success w-100" :disabled="trek.available_slots - (trek.booked_count || 0) === 0" @click="book(trek)">
                           {{ trek.available_slots - (trek.booked_count || 0) === 0 ? 'Full' : 'Book Now' }}
